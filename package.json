@@ -1,9 +1,10 @@
 {
   "name": "crud",
   "version": "1.0.0",
-  "description": "A production-ready **User Management System** built with **Advanced Java** using **JSP, Servlets, JDBC, MySQL, Maven, Apache Tomcat 10+**, and **Bootstrap 5**.",
-  "main": "index.js",
+  "description": "A production-ready User Management System built with JSP, Servlets, JDBC, MySQL, Maven, Apache Tomcat 10+, and Bootstrap 5.",
+  "main": "server.js",
   "scripts": {
+    "start": "node server.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],
