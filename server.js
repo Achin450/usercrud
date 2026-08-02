@@ -1,9 +1,13 @@
 const express = require('express');
 const path = require('path');
 const bcrypt = require('bcryptjs');
+const cors = require('cors');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+// Enable CORS for Vercel frontend and external API requests
+app.use(cors());
 
 // Set up view engine and static assets
 app.set('view engine', 'ejs');
@@ -61,11 +65,16 @@ function getFilteredUsers(search, sortBy = 'id', sortOrder = 'DESC') {
     return result;
 }
 
-// Global flash middleware (session mock via query params)
+// Global flash middleware
 app.use((req, res, next) => {
     res.locals.flashMessage = req.query.flashMessage || null;
     res.locals.flashType = req.query.flashType || 'info';
     next();
+});
+
+// Health check endpoint for Render
+app.get('/health', (req, res) => {
+    res.status(200).json({ status: 'OK', message: 'Render Backend Service Healthy' });
 });
 
 // Dashboard
@@ -123,7 +132,6 @@ app.get('/add', (req, res) => {
 app.post('/insert', (req, res) => {
     const { name, email, password } = req.body;
 
-    // Server-side Validation
     let errors = [];
     if (!name || name.trim().length < 2) {
         errors.push("Full Name is required (minimum 2 characters).");
@@ -137,6 +145,9 @@ app.post('/insert', (req, res) => {
     }
 
     if (errors.length > 0) {
+        if (req.headers['content-type'] === 'application/json' || req.xhr) {
+            return res.status(400).json({ error: errors.join(" ") });
+        }
         return res.render('addUser', {
             name,
             email,
@@ -144,9 +155,11 @@ app.post('/insert', (req, res) => {
         });
     }
 
-    // Duplicate Email Check
     const existing = users.find(u => u.email.toLowerCase() === email.trim().toLowerCase());
     if (existing) {
+        if (req.headers['content-type'] === 'application/json' || req.xhr) {
+            return res.status(400).json({ error: `Email '${email.trim()}' is already registered.` });
+        }
         return res.render('addUser', {
             name,
             email,
@@ -154,7 +167,6 @@ app.post('/insert', (req, res) => {
         });
     }
 
-    // Hash password with BCrypt
     const hashedPassword = bcrypt.hashSync(password, 10);
     const newUser = {
         id: nextId++,
@@ -165,6 +177,10 @@ app.post('/insert', (req, res) => {
     };
 
     users.push(newUser);
+
+    if (req.headers['content-type'] === 'application/json' || req.xhr) {
+        return res.status(201).json({ message: `User '${name.trim()}' created successfully!`, user: newUser });
+    }
 
     res.redirect(`/list?flashMessage=${encodeURIComponent(`User '${name.trim()}' created successfully!`)}&flashType=success`);
 });
@@ -191,10 +207,12 @@ app.post('/update', (req, res) => {
 
     const userIndex = users.findIndex(u => u.id === id);
     if (userIndex === -1) {
+        if (req.headers['content-type'] === 'application/json' || req.xhr) {
+            return res.status(404).json({ error: `User ID #${id} not found.` });
+        }
         return res.redirect(`/list?flashMessage=${encodeURIComponent(`User ID #${id} not found.`)}&flashType=danger`);
     }
 
-    // Server-side Validation
     let errors = [];
     if (!name || name.trim().length < 2) {
         errors.push("Full Name is required.");
@@ -208,15 +226,20 @@ app.post('/update', (req, res) => {
     }
 
     if (errors.length > 0) {
+        if (req.headers['content-type'] === 'application/json' || req.xhr) {
+            return res.status(400).json({ error: errors.join(" ") });
+        }
         return res.render('editUser', {
             user: { id, name, email },
             errorMessage: errors.join(" ")
         });
     }
 
-    // Check duplicate email (excluding current user)
     const duplicate = users.find(u => u.id !== id && u.email.toLowerCase() === email.trim().toLowerCase());
     if (duplicate) {
+        if (req.headers['content-type'] === 'application/json' || req.xhr) {
+            return res.status(400).json({ error: `Email '${email.trim()}' is already used by another account.` });
+        }
         return res.render('editUser', {
             user: { id, name, email },
             errorMessage: `Email '${email.trim()}' is already used by another account.`
@@ -229,6 +252,10 @@ app.post('/update', (req, res) => {
         users[userIndex].password = bcrypt.hashSync(password.trim(), 10);
     }
 
+    if (req.headers['content-type'] === 'application/json' || req.xhr) {
+        return res.json({ message: 'User details updated successfully!', user: users[userIndex] });
+    }
+
     res.redirect(`/list?flashMessage=${encodeURIComponent('User details updated successfully!')}&flashType=success`);
 });
 
@@ -239,18 +266,45 @@ app.post('/delete', (req, res) => {
     users = users.filter(u => u.id !== id);
 
     if (users.length < initialLength) {
+        if (req.headers['content-type'] === 'application/json' || req.xhr) {
+            return res.json({ message: `User ID #${id} deleted successfully.` });
+        }
         res.redirect(`/list?flashMessage=${encodeURIComponent(`User ID #${id} deleted successfully.`)}&flashType=success`);
     } else {
+        if (req.headers['content-type'] === 'application/json' || req.xhr) {
+            return res.status(404).json({ error: `Could not delete user ID #${id}.` });
+        }
         res.redirect(`/list?flashMessage=${encodeURIComponent(`Could not delete user ID #${id}.`)}&flashType=warning`);
     }
 });
 
-// REST API Endpoints
+// REST API Endpoints for Frontend (Vercel)
 app.get('/api/users', (req, res) => {
-    res.json({ total: users.length, users });
+    let page = parseInt(req.query.page) || 1;
+    const pageSize = parseInt(req.query.pageSize) || 10;
+    const search = req.query.search || '';
+    const sortBy = req.query.sortBy || 'id';
+    const sortOrder = req.query.sortOrder || 'DESC';
+
+    const filtered = getFilteredUsers(search, sortBy, sortOrder);
+    const totalRecords = filtered.length;
+    let totalPages = Math.ceil(totalRecords / pageSize) || 1;
+
+    if (page < 1) page = 1;
+    if (page > totalPages) page = totalPages;
+
+    const startIndex = (page - 1) * pageSize;
+    const listUser = filtered.slice(startIndex, startIndex + pageSize);
+
+    res.json({
+        total: totalRecords,
+        totalPages,
+        currentPage: page,
+        users: listUser
+    });
 });
 
 // Start Server
 app.listen(PORT, () => {
-    console.log(`User Management System running on http://localhost:${PORT}`);
+    console.log(`User Management Server running on port ${PORT}`);
 });
