@@ -1,0 +1,8 @@
+node_modules/
+target/
+*.log
+cloudflared.exe
+.DS_Store
+.vscode/
+.idea/
+*.class
